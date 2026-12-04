@@ -165,8 +165,22 @@ function todayPage() {
     ${schoolClockCard()}
     ${checklistArchive('finished-checklist', 'Finished and saved activity', recorded, task?.id)}
     ${checklistArchive('earlier-todos', 'Earlier to-dos', oldTodos, task?.id)}
+    ${klaraPracticeShelf()}
     </div>
     <aside><section class="card timer-card" aria-labelledby="braces-heading"><p class="eyebrow">Fits around your work</p><h2 id="braces-heading">Your hour in braces</h2><p class="small muted">Put them on, then start your timer.</p><div class="timer-readout"><b id="timer-value" style="font-weight:400">60:00</b><span id="timer-caption">remaining</span></div><div class="timer-track" aria-hidden="true"><div id="timer-progress"></div></div><p class="small muted" id="timer-state"></p><div class="actions" id="timer-actions"></div><p class="timer-note">The timer keeps your place when you close or refresh the app. Elapsed time is separate from your parent’s confirmation.</p><div id="timer-confirmation"></div></section>${riverRewards()}<div class="time-budget"><strong>Room for breaks.</strong>Three 30-minute sessions give you ${esc(state.schoolMinutes || 90)} minutes of schoolwork. Automatic 10-minute breaks do not count toward that time. Start your separate braces timer after putting them on. Unfinished work stays here for next time.</div></aside></div>${otherSchoolwork(task?.id)}`;
+}
+
+function klaraPracticeShelf() {
+  const candidates = [...(state.tasks || []), ...(state.schoolwork?.earlier || []), ...(state.schoolwork?.upcoming || [])];
+  const quizzes = [...new Map(candidates.filter(t => t.practiceQuizId && /^Klara and the Sun \d{2}/.test(t.title || '')).map(t => [t.practiceQuizId, t])).values()]
+    .sort((a, b) => a.title.localeCompare(b.title));
+  if (!quizzes.length) return '';
+  return `<details id="klara-practice-shelf" class="card other-work">
+    <summary><span class="other-work-title">Klara and the Sun: all quizzes</span></summary>
+    <div class="card"><p>Work through these in reading order, one or two per day as you have time. They are all available now; you do not need to finish them all today.</p>
+    <p class="small muted">Keep your book open. Every answer must be correct before a quiz is ready. Reading, quizzes, and other schoolwork share your 90-minute daily limit. Your saved work stays in place.</p>
+    <ol class="task-list">${quizzes.map(t => `<li><a class="button quiet" href="#practice/${encodeURIComponent(t.practiceQuizId)}">${esc(t.title)}</a>${t.completedAt ? '<span class="small">Completed</span>' : t.reportedAt ? '<span class="small">Ready for parent review</span>' : ''}</li>`).join('')}</ol></div>
+  </details>`;
 }
 
 function checklistSection(tasks, active) {
