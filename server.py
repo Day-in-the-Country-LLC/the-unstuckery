@@ -764,6 +764,32 @@ class RiverHandler(BaseHTTPRequestHandler):
                 self.wfile.write(raw)
                 return
             bearer=self.headers.get('Authorization','')
+            from delegated_schoolwork import PREFIX as SCHOOLWORK
+            if path == SCHOOLWORK or path.startswith(SCHOOLWORK + '/'):
+                from delegated_schoolwork import credential, dispatch, operation
+                actor_id = credential(bearer)
+                op, ident = operation(method, path)
+                day, body = None, None
+                if method == 'GET':
+                    params = parse_qs(parsed.query, keep_blank_values=True)
+                    if set(params) != {'date'} or len(params['date']) != 1:
+                        raise AppError('Supply one plan date.')
+                    day = params['date'][0]
+                else:
+                    if parsed.query:
+                        raise AppError('This action does not accept query fields.')
+                    try:
+                        size = int(self.headers.get('Content-Length','0'))
+                        if not 1 <= size <= 131072:
+                            raise AppError('This schoolwork update is too large or empty.', 413)
+                        body = json.loads(self.rfile.read(size))
+                    except (ValueError, UnicodeError):
+                        raise AppError('Please send a valid schoolwork update.')
+                with store.lock:
+                    result = store.transaction(
+                        lambda: dispatch(store, op, ident, actor_id, day=day, body=body))
+                self.output(result)
+                return
             assistant=bool(bearer) and hmac.compare_digest(bearer,'Bearer '+store.assistant_token)
             planner=bool(bearer and store.planner_token) and hmac.compare_digest(bearer,'Bearer '+store.planner_token)
             manager=bool(bearer and store.manager_token) and hmac.compare_digest(bearer,'Bearer '+store.manager_token)
