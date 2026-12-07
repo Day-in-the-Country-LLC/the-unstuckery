@@ -1,0 +1,10 @@
+# Connect Unstuckery assignment tools to the private MCP host
+
+The adapter in `unstuckery-assignment-tools.mjs` defines three operations: list one day’s minimal task metadata, add a required school assignment, and update permitted task fields. The prior exercise adapter is still needed for authoring/publishing sequential mastery exercises; changing a task's instructions does not rewrite quiz questions or a response.
+
+1. In the private MCP server, authenticate the request first. Derive `verifiedOwner`, `verifiedInstallation` and `scopes` from the authenticated server context, not user input. Add an opt-in assignment scope, `unstuckery:assignment:write`, distinct from ordinary quest writes. Register only for that approved connection; repeat the check on invocation.
+2. Bind a server-side assignment API for the one installation. The existing authorized manager protocol supports GET state (by date), POST tasks, and POST tasks/{id}. Use a private intermediary limited to those operations, or an equivalent separately scoped upstream credential. Keep broad manager credentials on the trusted installation side, never in a tool call or Git. Do not pass arbitrary URLs, complete records, or raw errors through. Preserve one request ID and identical inputs on uncertain outcomes.
+3. Run the unit tests (`node --test integrations/unstuckery-assignment-tools.test.mjs`) and real host authorization tests, including wrong account, wrong installation, quest-only grant, stale revisions, and duplicate retry. Confirm changes cannot mark work complete or change saved answers, scores, account settings, time or submission state.
+4. Deploy from the current production source and verify live discovery and one synthetic safe test through the intended connection on a phone, with the laptop off. OAuth connection reauthorization must follow the owner’s approval flow. Do not use student data in tests. Roll back to the previous Worker version if discovery or regression checks fail.
+
+This branch does not configure or deploy the host, establish the restricted upstream binding, or modify the student's checklist, time limit, answers, or account.
