@@ -70,7 +70,8 @@ def dispatch(store, op, ident, actor_id, *, day=None, body=None):
         request_id = body.get('requestId')
         if not isinstance(request_id, str) or not re.fullmatch(_IDENT, request_id):
             raise PracticeError('Include a stable requestId for this exercise.')
-        allowed = {'requestId', 'title', 'subject', 'planDate', 'reviewMode', 'questions', 'sourceUrl', 'sourceNote'}
+        allowed = {'requestId', 'title', 'subject', 'planDate', 'reviewMode', 'questions', 'sourceUrl', 'sourceNote',
+                   'concepts', 'sourceMaterial', 'sequential'}
         if set(body) - allowed:
             raise PracticeError('This connection accepts exercise content only.')
         prefixed = 'schoolwork_' + hashlib.sha256(request_id.encode('ascii')).hexdigest()
