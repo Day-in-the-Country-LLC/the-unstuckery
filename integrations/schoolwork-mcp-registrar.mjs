@@ -3,15 +3,17 @@
 import { assignmentToolDefinitions, callAssignmentTool } from "./unstuckery-assignment-tools.mjs";
 import { delegatedSchoolworkClient } from "./delegated-schoolwork-client.mjs";
 
+import { registerEssayReviewTool } from "./unstuckery-essay-review.mjs";
 const SCOPE = "unstuckery:assignment:write";
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 export function registerSchoolworkTools(server, z, env, user, fetchImpl) {
+  const reviewCount = registerEssayReviewTool(server, z, env, user, fetchImpl);
   if (typeof env.UNSTUCKERY_SCHOOLWORK_OWNER_ID !== "string" ||
       !env.UNSTUCKERY_SCHOOLWORK_OWNER_ID || String(user?.id ?? "") !== env.UNSTUCKERY_SCHOOLWORK_OWNER_ID ||
-      !Array.isArray(user?.scopes) || !user.scopes.includes(SCOPE)) return 0;
+      !Array.isArray(user?.scopes) || !user.scopes.includes(SCOPE)) return reviewCount;
   let api;
-  try { api = delegatedSchoolworkClient(env, fetchImpl); } catch { return 0; }
+  try { api = delegatedSchoolworkClient(env, fetchImpl); } catch { return reviewCount; }
   const ctx = {verifiedOwner:true, verifiedInstallation:true, scopes:[SCOPE]};
   const id = z.string().regex(ID);
   const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -35,7 +37,7 @@ export function registerSchoolworkTools(server, z, env, user, fetchImpl) {
     update_unstuckery_assignment:z.strictObject({...mutations,taskId:id,expectedRevision:revision,
       changes:z.strictObject({...modifications,...optionalFields})})
   };
-  let registered = 0;
+  let registered = reviewCount;
   const register=(name,description,inputSchema,run,read=false)=>{
     server.registerTool(name,{description,inputSchema,
       annotations:{readOnlyHint:read,destructiveHint:false,idempotentHint:true,openWorldHint:false},
