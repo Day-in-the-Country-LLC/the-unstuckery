@@ -764,6 +764,17 @@ class RiverHandler(BaseHTTPRequestHandler):
                 self.wfile.write(raw)
                 return
             bearer=self.headers.get('Authorization','')
+            from delegated_essay_review import PATH as ESSAY_REVIEW
+            if path == ESSAY_REVIEW:
+                from delegated_essay_review import authorize, review_date, snapshot
+                authorize(bearer)
+                if method != 'GET':
+                    raise AppError('Delegated essay review is read-only.', 405)
+                day = review_date(parsed.query)
+                with store.lock:
+                    result = snapshot(store, day)
+                self.output(result)
+                return
             from delegated_schoolwork import PREFIX as SCHOOLWORK
             if path == SCHOOLWORK or path.startswith(SCHOOLWORK + '/'):
                 from delegated_schoolwork import credential, dispatch, operation
