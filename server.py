@@ -169,8 +169,9 @@ class RiverStore:
             if t['masteryReview']:
                 from mastery import status
                 stats=status(self,quiz)
-                if not t['parentConfirmed']:t['reportedAt']=stats['reportedAt']
-                t['canReportReady']=stats['allApproved'] and not t['reportedAt']
+                t['tutorOnlyCompletion']=quiz.get('completionMode')=='tutor'
+                if not t['parentConfirmed'] and not t['tutorOnlyCompletion']:t['reportedAt']=stats['reportedAt']
+                t['canReportReady']=not t['tutorOnlyCompletion'] and stats['allApproved'] and not t['reportedAt']
                 t['quizSupport']={key:stats[key] for key in ('totalAttempts','totalHints','totalTips','totalHelpedAttempts')}
                 revisits=[item for item in self.state.get('practice',{}).get('revisits',[]) if item['quizId']==quiz['id']]
                 pending=sorted(item['dueDate'] for item in revisits if not item.get('completedAt'))
@@ -195,20 +196,20 @@ class RiverStore:
         else:
             from parent_review import is_final
             parent_final=is_final(t)
-            if not t['reportedAt']:
+            if not t['reportedAt'] and not t.get('tutorOnlyCompletion'):
                 needs.append('Check the instructions and report your work ready.')
             if t.get('reviewHold'):
                 needs.append('Correction needs review: '+t['reviewHold'])
             for flag, field, text in [('understanding','understanding','Explain the learning goal to your assistant in your own words or try a fresh example.'),
                                        ('submission','submission','Your assistant needs to observe the portal confirmation and check the required work.'),
                                        ('parent','parentConfirmed','Parent review is needed.')]:
-                if t['requirements'].get(flag) and not t[field] and not (parent_final and flag in ('understanding','submission')):
+                if t['requirements'].get(flag) and not t[field] and not (parent_final and flag in ('understanding','submission')) and not t.get('tutorOnlyCompletion'):
                     needs.append(text)
             from practice import practice_task_review
             needs.extend(practice_task_review(self,t))
             if t['needsTutorExercise']:
                 needs.append('A tutor-reviewed response is required. This practice needs a published exercise with an answer box.')
-            t['canComplete'] = not needs and not t['completedAt']
+            t['canComplete'] = not needs and not t['completedAt'] and not t.get('tutorOnlyCompletion')
         t['needsReview'] = needs
         return t
 
@@ -497,6 +498,10 @@ class RiverStore:
         if match:
             scope, ident, action = match.groups()
             t = self.current_task(ident) if actor in ('river','assistant') else self.task(ident)
+            if scope is None and action in ('report','complete','correct') and t.get('practiceQuizId'):
+                from practice import _quiz
+                if _quiz(self,t['practiceQuizId']).get('completionMode')=='tutor':
+                    raise AppError('Use the exercise’s tutor review or revision control instead of a checkoff.',409)
             if action=='confirm' and t['kind']!='school' and t['planDate']>self.today():
                 raise AppError('Future work cannot be confirmed in advance.',409)
             if scope=='parent/' and action is None:
