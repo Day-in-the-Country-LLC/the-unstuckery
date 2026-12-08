@@ -82,7 +82,7 @@ def ask(store, quiz, question, message):
                     if job.get('kind') == 'tutor' and job.get('chatId') == chat['id'] and job.get('status') in ACTIVE), None)
     if pending:
         raise PracticeError('Your tutor is answering the last message. Wait for that response before sending another.', 409)
-    _require_time(store, start=True)
+    if quiz.get('completionMode')!='tutor':_require_time(store, start=True)
     ident = secrets.token_hex(8)
     saved = {'id': ident, 'role': 'river', 'text': text, 'at': store.stamp()}
     chat['messages'].append(saved)
@@ -192,7 +192,7 @@ def apply(store, job, body):
                           'text': reply, 'level': 1})
     # Incremental writing is reviewed in the next step's cumulative draft, rather
     # than reopening an early sentence and invalidating the rest of the paragraph.
-    revisit, created = (None, False) if quiz.get('sequential') else schedule_revisit(store, quiz, question, chat, job['attemptId'])
+    revisit, created = (None, False) if quiz.get('sequential') or quiz.get('completionMode')=='tutor' else schedule_revisit(store, quiz, question, chat, job['attemptId'])
     if created:
         from mastery import invalidate
         invalidate(store, quiz)

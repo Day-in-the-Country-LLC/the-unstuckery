@@ -161,6 +161,7 @@ class RiverStore:
 
     def view_task(self, task):
         t = copy.deepcopy(task)
+        t['needsTutorExercise'] = t['kind']=='school' and t.get('requiresTutorApproval') is True and not t.get('practiceQuizId')
         if t.get('practiceQuizId'):
             from mastery import is_mastery
             quiz=next((q for q in self.state.get('practice',{}).get('quizzes',[]) if q['id']==t['practiceQuizId']),{})
@@ -168,8 +169,9 @@ class RiverStore:
             if t['masteryReview']:
                 from mastery import status
                 stats=status(self,quiz)
-                if not t['parentConfirmed']:t['reportedAt']=stats['reportedAt']
-                t['canReportReady']=stats['allApproved'] and not t['reportedAt']
+                t['tutorOnlyCompletion']=quiz.get('completionMode')=='tutor'
+                if not t['parentConfirmed'] and not t['tutorOnlyCompletion']:t['reportedAt']=stats['reportedAt']
+                t['canReportReady']=not t['tutorOnlyCompletion'] and stats['allApproved'] and not t['reportedAt']
                 t['quizSupport']={key:stats[key] for key in ('totalAttempts','totalHints','totalTips','totalHelpedAttempts')}
                 revisits=[item for item in self.state.get('practice',{}).get('revisits',[]) if item['quizId']==quiz['id']]
                 pending=sorted(item['dueDate'] for item in revisits if not item.get('completedAt'))
@@ -194,18 +196,20 @@ class RiverStore:
         else:
             from parent_review import is_final
             parent_final=is_final(t)
-            if not t['reportedAt']:
+            if not t['reportedAt'] and not t.get('tutorOnlyCompletion'):
                 needs.append('Check the instructions and report your work ready.')
             if t.get('reviewHold'):
                 needs.append('Correction needs review: '+t['reviewHold'])
             for flag, field, text in [('understanding','understanding','Explain the learning goal to your assistant in your own words or try a fresh example.'),
                                        ('submission','submission','Your assistant needs to observe the portal confirmation and check the required work.'),
                                        ('parent','parentConfirmed','Parent review is needed.')]:
-                if t['requirements'].get(flag) and not t[field] and not (parent_final and flag in ('understanding','submission')):
+                if t['requirements'].get(flag) and not t[field] and not (parent_final and flag in ('understanding','submission')) and not t.get('tutorOnlyCompletion'):
                     needs.append(text)
             from practice import practice_task_review
             needs.extend(practice_task_review(self,t))
-            t['canComplete'] = not needs and not t['completedAt']
+            if t['needsTutorExercise']:
+                needs.append('A tutor-reviewed response is required. This practice needs a published exercise with an answer box.')
+            t['canComplete'] = not needs and not t['completedAt'] and not t.get('tutorOnlyCompletion')
         t['needsReview'] = needs
         return t
 
@@ -267,7 +271,10 @@ class RiverStore:
             'schoolwork':{'today':[t for t in tasks if t['kind']=='school' and (t['planDate']==day or t.get('practiceReviewDate')==day)],
                           'earlier':[t for t in tasks if t['kind']=='school' and t['planDate']<day and not t['completedAt']
                                      and not (t.get('practiceReviewDate') and t['practiceReviewDate']>=day)],
-                          'upcoming':[self.view_task(t) for t in upcoming]},
+                          'upcoming':[self.view_task(t) for t in upcoming],
+                          'completedExercises':[self.view_task(t) for t in self.state['tasks']
+                                                if t['completedAt'] and t.get('practiceQuizId') in published
+                                                and t not in school and t not in upcoming]},
             'braces':self.braces_view(d['braces']),'schoolClock':self.school_clock_view(d['schoolClock']),
             'summary':{'completed':[t['title'] for t in tasks if t['completedAt']] + (['One hour in braces'] if d['braces']['parentConfirmed'] else []),
                 'unfinished':[{'id':t['id'],'title':t['title'],'reasons':t['needsReview'] or ['Ready for Student to mark complete.']} for t in tasks if not t['completedAt'] and t.get('owner')!='mom' and t.get('routineScheduled') is not False] + ([] if d['braces']['parentConfirmed'] else [{'id':day+'-braces','title':'One hour in braces','reasons':['Parent review of wearing is still needed.']}]),
@@ -335,13 +342,16 @@ class RiverStore:
         req = body.get('requirements',{})
         if not isinstance(req,dict) or any(type(req.get(k,False)) is not bool for k in ('understanding','submission','parent')):
             raise AppError('Completion requirements must be yes or no.')
+        requires_tutor = body.get('requiresTutorApproval',False)
+        if type(requires_tutor) is not bool:
+            raise AppError('Tutor approval must be yes or no.')
         scope = body.get('scope','assignment')
         if scope not in ('assignment','work_block','practice'):
             raise AppError('Choose an assignment, work session, or practice session.')
         minutes = body.get('plannedMinutes',25)
         if type(minutes) is not int or minutes<0 or minutes>90:
             raise AppError('Plan between 0 and 90 minutes for a task.')
-        return {'scope':scope,'assignmentId':clean(body.get('assignmentId',''),100),'plannedMinutes':minutes,'subject':required(body,'subject',100),'title':required(body,'title',250),
+        return {'scope':scope,'requiresTutorApproval':requires_tutor,'assignmentId':clean(body.get('assignmentId',''),100),'plannedMinutes':minutes,'subject':required(body,'subject',100),'title':required(body,'title',250),
             'instructions':required(body,'instructions'),'planDate':valid_date(body.get('planDate',self.today())),
             'dueDate':valid_date(body['dueDate']) if body.get('dueDate') else '',
             'sourceUrl':safe_url(body.get('sourceUrl','')),'criteria':clean(body.get('criteria','')),
@@ -488,21 +498,25 @@ class RiverStore:
         if match:
             scope, ident, action = match.groups()
             t = self.current_task(ident) if actor in ('river','assistant') else self.task(ident)
+            if scope is None and action in ('report','complete','correct') and t.get('practiceQuizId'):
+                from practice import _quiz
+                if _quiz(self,t['practiceQuizId']).get('completionMode')=='tutor':
+                    raise AppError('Use the exercise’s tutor review or revision control instead of a checkoff.',409)
             if action=='confirm' and t['kind']!='school' and t['planDate']>self.today():
                 raise AppError('Future work cannot be confirmed in advance.',409)
             if scope=='parent/' and action is None:
                 if t['kind']!='school':
                     raise AppError('The routine is fixed; edit schoolwork in the planner.')
-                fields = self.school_fields(body)
-                changed = any(t.get(k)!=v for k,v in fields.items())
+                fields = self.school_fields({**body, 'requiresTutorApproval':body.get('requiresTutorApproval',t.get('requiresTutorApproval',False))})
+                before = {k:t.get(k,False) if k=='requiresTutorApproval' else t.get(k) for k in fields}
+                changed = before != fields
                 if changed:
-                    before = {k:t.get(k) for k in fields}
                     t.update(fields)
                     if before['planDate']!=fields['planDate']:
                         from rewards import task_planned
                         task_planned(self,t,before['planDate'])
                     # Keep evidence in history, require fresh checks if substantive work changes.
-                    substantive = any(before[k]!=fields[k] for k in ('title','subject','instructions','criteria','scope','assignmentId','plannedMinutes'))
+                    substantive = any(before[k]!=fields[k] for k in ('title','subject','instructions','criteria','scope','assignmentId','plannedMinutes','requiresTutorApproval'))
                     if substantive:
                         t['reportedAt']=None
                         t['understanding']=None
@@ -549,6 +563,8 @@ class RiverStore:
                     t['parentConfirmed']=None
                 self.history(t,actor,'correction',{'note':note})
             elif scope=='parent/' and action=='confirm':
+                if self.view_task(t)['needsTutorExercise']:
+                    raise AppError('A tutor-reviewed response is required to finish this exercise.',409)
                 if t.get('practiceQuizId'):
                     from practice import _quiz
                     from mastery import is_mastery
@@ -764,6 +780,43 @@ class RiverHandler(BaseHTTPRequestHandler):
                 self.wfile.write(raw)
                 return
             bearer=self.headers.get('Authorization','')
+            from delegated_essay_review import PATH as ESSAY_REVIEW
+            if path == ESSAY_REVIEW:
+                from delegated_essay_review import authorize, review_date, snapshot
+                authorize(bearer)
+                if method != 'GET':
+                    raise AppError('Delegated essay review is read-only.', 405)
+                day = review_date(parsed.query)
+                with store.lock:
+                    result = snapshot(store, day)
+                self.output(result)
+                return
+            from delegated_schoolwork import PREFIX as SCHOOLWORK
+            if path == SCHOOLWORK or path.startswith(SCHOOLWORK + '/'):
+                from delegated_schoolwork import credential, dispatch, operation
+                actor_id = credential(bearer)
+                op, ident = operation(method, path)
+                day, body = None, None
+                if method == 'GET':
+                    params = parse_qs(parsed.query, keep_blank_values=True)
+                    if set(params) != {'date'} or len(params['date']) != 1:
+                        raise AppError('Supply one plan date.')
+                    day = params['date'][0]
+                else:
+                    if parsed.query:
+                        raise AppError('This action does not accept query fields.')
+                    try:
+                        size = int(self.headers.get('Content-Length','0'))
+                        if not 1 <= size <= 131072:
+                            raise AppError('This schoolwork update is too large or empty.', 413)
+                        body = json.loads(self.rfile.read(size))
+                    except (ValueError, UnicodeError):
+                        raise AppError('Please send a valid schoolwork update.')
+                with store.lock:
+                    result = store.transaction(
+                        lambda: dispatch(store, op, ident, actor_id, day=day, body=body))
+                self.output(result)
+                return
             assistant=bool(bearer) and hmac.compare_digest(bearer,'Bearer '+store.assistant_token)
             planner=bool(bearer and store.planner_token) and hmac.compare_digest(bearer,'Bearer '+store.planner_token)
             manager=bool(bearer and store.manager_token) and hmac.compare_digest(bearer,'Bearer '+store.manager_token)

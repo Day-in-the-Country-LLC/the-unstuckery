@@ -28,7 +28,7 @@ const dateText = value => value ? new Date(`${value}T12:00:00`).toLocaleDateStri
 const timeText = value => value ? new Date(value).toLocaleString('en-US', {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
 const compactTime = seconds => `${Math.floor(Math.max(0, seconds) / 60).toString().padStart(2, '0')}:${Math.floor(Math.max(0, seconds) % 60).toString().padStart(2, '0')}`;
 const button = (label, action, id = '', classes = 'secondary', extras = '') => `<button class="button ${classes}" data-action="${esc(action)}" data-id="${esc(id)}" ${extras}>${label}</button>`;
-const currentTask = id => [...(state?.tasks || []), ...(state?.schoolwork?.upcoming || [])].find(task => task.id === id);
+const currentTask = id => [...(state?.tasks || []), ...(state?.schoolwork?.upcoming || []), ...(state?.schoolwork?.completedExercises || [])].find(task => task.id === id);
 
 async function api(path, method = 'GET', body) {
   const options = { method, headers: {'Content-Type':'application/json', 'X-Student-Request':'1'}, credentials:'same-origin', cache:'no-store' };
@@ -117,12 +117,13 @@ function requirementLabels(task) {
 
 function chooseCurrent() {
   const selected = currentTask(selectedId);
-  if (selected && selected.routineScheduled !== false && !selected.completedAt && selected.owner !== 'mom') return selected;
-  return state.tasks.find(task => task.kind === 'chore' && task.routineScheduled !== false && task.owner !== 'mom' && !task.reportedAt && !task.completedAt) || state.tasks.find(task => task.kind === 'school' && (task.planDate === state.date || task.practiceReviewDate === state.date) && !task.completedAt);
+  if (selected && selected.routineScheduled !== false && (!selected.completedAt || selected.kind === 'school') && selected.owner !== 'mom') return selected;
+  return state.tasks.find(task => task.kind === 'school' && (task.planDate === state.date || task.practiceReviewDate === state.date) && !task.completedAt);
 }
 
 function nextAction(task) {
-  if (task.completedAt) return '<strong>Finished.</strong>Your parent has checked this off.';
+  if (task.completedAt) return task.completionBasis?.type==='tutor_approval' ? '<strong>Finished.</strong>The tutor approved your required answers. You can open the exercise again to revise.' : '<strong>Finished.</strong>Your parent has checked this off.';
+  if (task.tutorOnlyCompletion) return '<strong>Your next step</strong>Open the exercise, type and submit your own work, and use the tutor’s feedback until the required answers are approved.';
   if (task.reviewHold) return `<strong>A correction needs a fresh look.</strong>${esc(task.reviewHold)} Talk it through with the assistant or your parent.`;
   if (['chore','todo'].includes(task.kind)) return task.reportedAt ? '<strong>Your parent will check this.</strong>You can move on to your schoolwork while you wait.' : '<strong>Your next step</strong>When you’re ready, let your parent know. They’ll check this off.';
   if (!task.reportedAt) return `<strong>Your next step</strong>${task.criteria ? esc(task.criteria) : 'Work through the instructions, then let the assistant know you’re ready for a check.'}`;
@@ -138,20 +139,27 @@ function todayPage() {
   const otherTodoOpen = unfinished.some(item=>item.kind==='todo');
   const waiting = state.tasks.filter(item => ['chore','todo'].includes(item.kind) && item.routineScheduled !== false && item.owner !== 'mom' && item.reportedAt && !item.completedAt).length;
   return `<section class="intro"><div><div class="date-label">${esc(dateText(state.date))}</div><h1>One thing at a time.</h1><p class="muted">${task || otherTodoOpen ? 'Start here. We’ll keep your place.' : 'You’ve reached the end of your current plan.'}</p></div></section>
-    <div class="today-grid"><div>${schoolClockCard()}<section class="card current-card" aria-label="Current task">${task ? currentTaskCard(task) : `<div class="task-heading"><span class="task-number" aria-hidden="true">✓</span><p class="eyebrow">A good place to pause</p></div><h2>${waiting ? 'Your work is ready for review.' : otherTodoOpen ? 'Your other to-dos are below.' : schoolCount === 0 && !todayTasks.some(item => item.kind === 'school') ? 'Your schoolwork plan is on its way.' : 'Your current plan is finished.'}</h2><p class="muted">${waiting ? 'Your parent can check the routine when they’re ready. You can take a break.' : otherTodoOpen ? 'Your remaining items are in the Other to-dos section below.' : !todayTasks.some(item => item.kind === 'school') ? 'You can choose earlier unfinished work or a planned future assignment below. Your daily braces timer is ready whenever it fits.' : 'Take a break. Anything unfinished will stay in your plan.'}</p>${!state.afterSchool ? '<p class="small muted">There is no after-school routine planned for today.</p>' : ''}`}</section>
+    <div class="today-grid"><div>${todayTaskSections(todayTasks, task?.id, schoolCount, true)}${schoolClockCard()}<section class="card current-card" aria-label="Current task">${task ? currentTaskCard(task) : `<div class="task-heading"><span class="task-number" aria-hidden="true">✓</span><p class="eyebrow">A good place to pause</p></div><h2>${waiting ? 'Your work is ready for review.' : otherTodoOpen ? 'Your other to-dos are below.' : schoolCount === 0 && !todayTasks.some(item => item.kind === 'school') ? 'Your schoolwork plan is on its way.' : 'Your current plan is finished.'}</h2><p class="muted">${waiting ? 'Your parent can check the routine when they’re ready. You can take a break.' : otherTodoOpen ? 'Your remaining items are in the Other to-dos section below.' : !todayTasks.some(item => item.kind === 'school') ? 'You can choose earlier unfinished work or a planned future assignment below. Your daily braces timer is ready whenever it fits.' : 'Take a break. Anything unfinished will stay in your plan.'}</p>${!state.afterSchool ? '<p class="small muted">There is no after-school routine planned for today.</p>' : ''}`}</section>
     ${todayTaskSections(todayTasks, task?.id, schoolCount)}${waiting ? `<p class="inline-note" style="margin-top:12px">${waiting} ${waiting === 1 ? 'item is' : 'items are'} waiting for your parent. You can keep going.</p>` : ''}${otherTodosSection(false)}</div>
     <aside><section class="card timer-card" aria-labelledby="braces-heading"><p class="eyebrow">Fits around your work</p><h2 id="braces-heading">Your hour in braces</h2><p class="small muted">Put them on, then start your timer.</p><div class="timer-readout"><b id="timer-value" style="font-weight:400">60:00</b><span id="timer-caption">remaining</span></div><div class="timer-track" aria-hidden="true"><div id="timer-progress"></div></div><p class="small muted" id="timer-state"></p><div class="actions" id="timer-actions"></div><p class="timer-note">The timer keeps your place when you close or refresh the app. Elapsed time is separate from your parent’s confirmation.</p><div id="timer-confirmation"></div></section>${riverRewards()}<div class="time-budget"><strong>Room for breaks.</strong>Three 30-minute sessions give you ${esc(state.schoolMinutes || 90)} minutes of schoolwork. Automatic 10-minute breaks do not count toward that time. Start your separate braces timer after putting them on. Unfinished work stays here for next time.</div></aside></div>${otherSchoolwork(task?.id)}`;
 }
 
-function todayTaskSections(tasks, activeId, schoolCount) {
+function routineChecklistRow(task) {
+  const saved = Boolean(task.completedAt || task.reportedAt);
+  const parentOwned = task.owner === 'mom';
+  const status = parentOwned ? 'Parent’s chore' : task.completedAt ? 'Confirmed' : saved ? 'Waiting for parent' : '';
+  return `<li class="task-row"><label class="check-label"><input type="checkbox" data-routine-check="${esc(task.id)}" ${saved ? 'checked' : ''} ${saved || parentOwned ? 'disabled' : ''}><span>${esc(task.title)}${status ? `<small>${esc(status)}</small>` : ''}</span></label></li>`;
+}
+
+function todayTaskSections(tasks, activeId, schoolCount, choresOnly = false) {
   const routine = tasks.filter(task => task.kind !== 'school');
   const school = tasks.filter(task => task.kind === 'school');
   const rows = items => items.map(task => taskRow(task, tasks.indexOf(task), activeId)).join('');
-  return `<section class="plan-section today-plan" aria-labelledby="today-tasks-heading">
-    <div class="section-heading"><h2 id="today-tasks-heading">Today’s tasks</h2></div>
-    <div class="card"><ul class="task-list">${routine.length ? rows(routine) : '<li class="empty-state small">No routine tasks planned for today.</li>'}</ul></div>
-  </section>
-  <section class="plan-section today-plan" aria-labelledby="today-schoolwork-heading">
+  if (choresOnly) return `<section class="plan-section today-plan" aria-labelledby="today-tasks-heading">
+    <div class="section-heading"><h2 id="today-tasks-heading">Daily chores</h2></div>
+    <div class="card"><ul class="task-list">${routine.length ? routine.map(routineChecklistRow).join('') : '<li class="empty-state small">No routine tasks planned for today.</li>'}</ul></div>
+  </section>`;
+  return `<section class="plan-section today-plan" aria-labelledby="today-schoolwork-heading">
     <div class="section-heading"><h2 id="today-schoolwork-heading">Today’s schoolwork</h2><span class="muted">${school.length ? `${schoolCount} ${schoolCount === 1 ? 'task' : 'tasks'} left` : 'Plan not added yet'}</span></div>
     <div class="card"><ul class="task-list">${school.length ? rows(school) : '<li class="empty-state small">Your parent’s schoolwork plan will appear here.</li>'}</ul></div>
     <div id="practice-today"></div>
@@ -160,10 +168,10 @@ function todayTaskSections(tasks, activeId, schoolCount) {
 
 function otherSchoolwork(activeId) {
   const groups = state.schoolwork || {};
-  return [['earlier', 'Earlier unfinished work', 'Keep going with work from another day.'], ['upcoming', 'Work ahead', 'Choose work your parent has already planned. Time spent on it counts toward today’s schoolwork.']].map(([key, title, note]) => {
+  return [['earlier', 'Earlier unfinished work', 'Keep going with work from another day.'], ['upcoming', 'Work ahead', 'Choose work your parent has already planned. Time spent on it counts toward today’s schoolwork.'], ['completedExercises', 'Completed exercises', 'Open a completed exercise to review your saved work and tutor feedback.']].filter(([key])=>key!=='completedExercises'||groups[key]?.length).map(([key, title, note]) => {
     const tasks = groups[key] || [];
     const dates = [...new Set(tasks.map(task => task.planDate))].sort();
-    const count = tasks.filter(task => !task.completedAt).length;
+    const count = key==='completedExercises' ? tasks.length : tasks.filter(task => !task.completedAt).length;
     return `<details class="card other-work" id="schoolwork-${key}">
       <summary><span class="other-work-title">${title}</span><span class="small muted">${count} ${count === 1 ? 'task' : 'tasks'}</span></summary>
       <div class="other-work-body"><p class="small muted">${note}</p>
@@ -202,7 +210,9 @@ function schoolworkSource(task) {
 }
 function currentTaskCard(task) {
   const plannedLabel=task.kind==='school'?`<p class="small muted">${task.practiceReviewDate===state.date&&task.planDate<state.date?`Tutor follow-up scheduled for ${esc(dateText(task.practiceReviewDate))}`:`Planned for ${esc(dateText(task.planDate))}${task.planDate>state.today?' · Working ahead · schoolwork time counts today':task.planDate<state.today?' · Earlier unfinished work':''}`}</p>`:'';
-  if(task.masteryReview)return `${plannedLabel}${schoolworkNotice(task)}<p class="eyebrow">Extra practice · In-app response</p><h2>${esc(task.title)}</h2><p>Open this task to see the instructions, questions, saved answers, feedback, and tutoring chat on one focused page.</p>${evidenceBadges(task)}${task.parentReturned?'<p class="notice">Your parent sent this back to you. Check with them, then report ready again. Your approved answers are saved.</p>':''}<div class="actions"><button class="button primary" data-practice-open="${esc(task.practiceQuizId)}">Open practice</button>${!task.reportedAt?button('Ready for parent review','report',task.id,'primary',task.canReportReady?'':'disabled'):'<p>Waiting for your parent.</p>'}</div>`;
+  if(task.completedAt && task.kind==='school')return `${plannedLabel}<h2>${esc(task.title)}</h2>${evidenceBadges(task)}<p class="instructions">${esc(task.instructions || '')}</p>${schoolworkSource(task)}${task.practiceQuizId ? `<button class="button primary" data-practice-open="${esc(task.practiceQuizId)}">View exercise</button>` : ''}`;
+  if(task.needsTutorExercise)return `${plannedLabel}<h2>${esc(task.title)}</h2><p class="instructions">${esc(task.instructions || '')}</p><p class="notice">This practice needs an answer box and tutor review before it can be finished. Keep any work you’ve already done.</p>`;
+  if(task.masteryReview)return `${plannedLabel}${schoolworkNotice(task)}<p class="eyebrow">Extra practice · In-app response</p><h2>${esc(task.title)}</h2><p>Open this task to see the instructions, questions, saved answers, feedback, and tutoring chat on one focused page.</p>${evidenceBadges(task)}${task.parentReturned?'<p class="notice">Your parent sent this back to you. Check with them, then report ready again. Your approved answers are saved.</p>':''}<div class="actions"><button class="button primary" data-practice-open="${esc(task.practiceQuizId)}">Open practice</button>${task.tutorOnlyCompletion?'':!task.reportedAt?button('Ready for parent review','report',task.id,'primary',task.canReportReady?'':'disabled'):'<p>Waiting for your parent.</p>'}</div>`;
   const taskIndex = state.tasks.findIndex(item => item.id === task.id) + 1;
   const isChore = ['chore','todo'].includes(task.kind);
   const dishwasher = task.id === `${task.planDate}-dishwasher`;
@@ -221,7 +231,9 @@ function taskRow(task, index, activeId) {
   const waiting = task.reportedAt && !done;
   const subtitle = task.parentReturned ? 'Sent back by parent · ready when you are' : task.owner === 'mom' ? 'Parent’s chore · your redeemed swap' : done ? `Finished ${timeText(task.completedAt)}` : task.kind === 'chore' && waiting ? 'Ready · awaiting parent confirmation' : task.reviewHold ? 'Correction needs review' : waiting ? task.canComplete ? 'Checks ready · you can mark finished' : 'Ready · a check is still needed' : task.kind === 'chore' ? 'Routine' : `${task.subject || 'Schoolwork'}${task.scope === 'work_block' ? ' · Work session' : ''}${task.planDate < state.date ? ' · carried forward' : ''}`;
   const rowAction = task.owner === 'mom' ? '<span class="small muted">Parent</span>'
-    : done ? button('Correct', 'correct', task.id, 'quiet small')
+    : done && task.practiceQuizId ? `<button class="button quiet small" data-practice-open="${esc(task.practiceQuizId)}">View exercise</button>`
+    : done && task.kind==='school' ? button('View task', 'select-task', task.id, 'quiet small') + button('Change checkoff', 'correct', task.id, 'quiet small')
+    : done ? button('Change checkoff', 'correct', task.id, 'quiet small')
     : task.practiceQuizId ? `<button class="button quiet small" data-practice-open="${esc(task.practiceQuizId)}">Open practice</button>`
     : activeId === task.id ? '<span class="small muted">Current</span>' : button('Open', 'select-task', task.id, 'quiet small');
   return `<li class="task-row ${activeId === task.id ? 'selected' : ''}"><span class="row-marker ${done ? 'done' : waiting ? 'waiting' : ''}" aria-hidden="true">${task.owner === 'mom' ? 'M' : done ? '✓' : waiting ? '·' : index + 1}</span><div class="task-row-main"><div class="task-row-title">${esc(task.title)}</div><div class="task-row-sub">${esc(subtitle)}</div>${task.kind==='school'?`<div class="work-type-label">${esc(schoolworkLabel(task))}</div>`:''}</div>${rowAction}</li>`;
@@ -564,6 +576,7 @@ function taskEditor(task = null) {
   const req = task?.requirements || {};
   openDialog(task ? 'Edit the assignment' : 'Plan an assignment', `<p class="dialog-description">Give Student a concrete next step. Use the checks the assignment and your plan actually need.</p><form id="task-form"><div class="form-grid"><div class="field"><label for="task-subject">Subject</label><input id="task-subject" name="subject" required maxlength="160" value="${esc(task?.subject || '')}" placeholder="e.g. Photography"></div><div class="field"><label for="task-plan-date">Plan for</label><input id="task-plan-date" name="planDate" type="date" required value="${esc(task?.planDate || state.date)}"></div><div class="field full"><label for="task-title">Assignment</label><input id="task-title" name="title" required maxlength="300" value="${esc(task?.title || '')}" placeholder="Name the work"></div><div class="field full"><label for="task-instructions">Instructions & next step</label><textarea id="task-instructions" name="instructions" required maxlength="10000" placeholder="Start with one manageable action.">${esc(task?.instructions || '')}</textarea></div><div class="field full"><label for="task-criteria">What counts as finished?</label><textarea id="task-criteria" name="criteria" maxlength="5000" placeholder="Required questions, attachments, or a learning goal to check…">${esc(task?.criteria || '')}</textarea></div><div class="field"><label for="task-due">Due date (optional)</label><input id="task-due" name="dueDate" type="date" value="${esc((task?.dueDate || '').slice(0,10))}"></div><div class="field"><label for="task-source">Source link (optional)</label><input id="task-source" name="sourceUrl" type="url" value="${esc(task?.sourceUrl || '')}" placeholder="https://…"></div><fieldset class="field full" style="border:0;padding:0"><legend style="font-size:.81rem;font-weight:650;margin-bottom:7px">Required checks before Student marks this finished</legend><label class="check-label"><input name="understanding" type="checkbox" ${req.understanding ? 'checked' : ''}><span>Understanding check<small>The assistant records a brief explanation or fresh example and any help used.</small></span></label><label class="check-label"><input name="submission" type="checkbox" ${req.submission ? 'checked' : ''}><span>Submission confirmation<small>Requires observed confirmation in the assignment portal. Leave off for work that is not submitted online.</small></span></label><label class="check-label"><input name="parent" type="checkbox" ${req.parent ? 'checked' : ''}><span>Parent review<small>Use for checking paper work, or another parent review the plan needs.</small></span></label></fieldset><div class="field full"><label for="task-source-note">Planning context (optional)</label><textarea id="task-source-note" name="sourceNote" maxlength="5000" placeholder="Where these instructions came from; anything still uncertain.">${esc(task?.sourceNote || '')}</textarea></div></div><p class="form-error" role="alert" hidden></p><div class="dialog-footer">${button('Cancel', 'close-dialog', '', 'quiet', 'type="button"')}<button class="button primary" type="submit">${task ? 'Save changes' : 'Add to the plan'}</button></div></form>`);
   $('#task-form .form-grid').insertAdjacentHTML('afterbegin', `<div class="field"><label for="task-scope">Plan item</label><select id="task-scope" name="scope"><option value="assignment" ${task?.scope !== 'work_block' ? 'selected' : ''}>Whole assignment</option><option value="work_block" ${task?.scope === 'work_block' ? 'selected' : ''}>Work session on an assignment</option></select><span class="hint">A quiz stays one assignment. Questions and practice belong inside it.</span></div><div class="field"><label for="task-minutes">Planned work minutes</label><input id="task-minutes" name="plannedMinutes" type="number" min="0" max="90" step="1" value="${esc(task?.plannedMinutes ?? 25)}"><span class="hint">Plan up to 90 minutes of actual schoolwork. Breaks do not count.</span></div><div class="field full" id="linked-assignment-field" ${task?.scope === 'work_block' ? '' : 'hidden'}><label for="task-assignment">Assignment this session supports (optional)</label><select id="task-assignment" name="assignmentId"><option value="">No linked assignment</option>${state.tasks.filter(item => item.kind === 'school' && item.id !== task?.id && item.scope !== 'work_block').map(item => `<option value="${esc(item.id)}" ${task?.assignmentId === item.id ? 'selected' : ''}>${esc(item.title)}</option>`).join('')}</select><span class="hint">Finishing a work session does not finish its linked assignment.</span></div>`);
+  $('#task-form .form-grid').insertAdjacentHTML('beforeend', `<label class="check-label"><input name="requiresTutorApproval" type="checkbox" ${task?.requiresTutorApproval ? 'checked' : ''}><span>Requires a tutor-reviewed exercise<small>A checkoff cannot substitute for a tutor-approved answer.</small></span></label>`);
   $('#task-scope').addEventListener('change', event => { $('#linked-assignment-field').hidden = event.target.value !== 'work_block'; if (event.target.value !== 'work_block') $('#task-assignment').value = ''; });
   $('#task-form').addEventListener('submit', async event => {
     event.preventDefault();
@@ -572,6 +585,7 @@ function taskEditor(task = null) {
       const fields = new FormData(form);
       const body = Object.fromEntries(['subject','title','instructions','criteria','planDate','dueDate','sourceUrl','sourceNote','scope','assignmentId'].map(key => [key,String(fields.get(key) || '').trim()]));
       body.plannedMinutes = Number(fields.get('plannedMinutes') || 0);
+      body.requiresTutorApproval = fields.has('requiresTutorApproval');
       if (body.sourceUrl && !safeUrl(body.sourceUrl)) throw new Error('Use an http or https source link.');
       body.requirements = {understanding:fields.has('understanding'),submission:fields.has('submission'),parent:fields.has('parent')};
       await api(task ? `/api/parent/tasks/${encodeURIComponent(task.id)}` : '/api/parent/tasks', task ? 'PUT' : 'POST', body);
@@ -723,6 +737,19 @@ document.addEventListener('click', async event => {
   event.preventDefault();
   busy = true;
   try { await action(element.dataset.action,element.dataset.id,element); } catch (error) { toast(error.message,true); } finally { busy = false; }
+});
+
+document.addEventListener('change', async event => {
+  const checkbox = event.target.closest('input[data-routine-check]');
+  if (!checkbox?.checked || checkbox.disabled) return;
+  checkbox.disabled = true;
+  try {
+    await action('report', checkbox.dataset.routineCheck, checkbox);
+  } catch (error) {
+    checkbox.checked = false;
+    checkbox.disabled = false;
+    toast(error.message,true);
+  }
 });
 
 function clearPasscodes(form = $('#auth-form')) {

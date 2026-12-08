@@ -124,6 +124,9 @@ def _fields(body, today):
     review_mode = body.get("reviewMode", "practice")
     if review_mode not in ("practice", "mastery"):
         raise PracticeError("Choose practice or assistant-reviewed mastery mode.")
+    completion_mode = body.get("completionMode", "parent")
+    if completion_mode not in ("parent", "tutor") or (completion_mode == "tutor" and review_mode != "mastery"):
+        raise PracticeError("Tutor-only completion requires assistant-reviewed mastery mode.")
     sequential = _bool(body.get("sequential", False), "one step at a time")
     if sequential and review_mode != "mastery":
         raise PracticeError("Sequential steps require assistant-reviewed mastery mode.")
@@ -212,7 +215,9 @@ def _fields(body, today):
             version_fields["precedingSteps"] = [x["questionVersion"] for x in questions]
         item["questionVersion"] = _digest(version_fields)
         questions.append(item)
-    return {"reviewMode":review_mode,"sequential":sequential,"title": _text(body.get("title", ""), "quiz title", True, 250),
+    if completion_mode == "tutor" and not any(q["required"] for q in questions):
+        raise PracticeError("Tutor-only completion needs at least one required response.")
+    return {"reviewMode":review_mode,"completionMode":completion_mode,"sequential":sequential,"title": _text(body.get("title", ""), "quiz title", True, 250),
             "subject": _text(body.get("subject", ""), "subject", True, 100),
             "sourceMaterial": _text(body.get("sourceMaterial", ""), "actual missed questions and feedback", True, 30000),
             "sourceNote": _text(body.get("sourceNote", ""), "source note", limit=8000),
@@ -364,6 +369,7 @@ def practice_state(store, actor="river"):
         from mastery import is_mastery, status
         if is_mastery(quiz):
             view["reviewMode"]="mastery"
+            view["completionMode"]=quiz.get("completionMode","parent")
             view["sequential"]=quiz.get("sequential",False)
             view["mastery"]=status(store,quiz)
             from writing_coach import policy
@@ -552,9 +558,18 @@ def practice_mutate(store, path, body, actor):
                     task_planned(store, task, before["planDate"])
                 if any(before[k] != task[k] for k in before):
                     _history(store, task, actor, "quiz_plan_updated", {"before": before, "after": {k: task[k] for k in before}})
+            if quiz.get("completionMode") == "tutor":
+                task = store.task(quiz["taskId"])
+                task["requirements"]["parent"] = False
+                task["instructions"] = "Open the exercise, type your own responses, and use the tutor's feedback to revise as needed."
+                task["criteria"] = "The tutor must approve every required response. This exercise does not submit or change a school assignment."
+                from mastery import sync_tutor_completion
+                sync_tutor_completion(store, quiz)
+            else:
+                store.task(quiz["taskId"])["requirements"]["parent"] = is_mastery(quiz)
             _history(store, quiz, actor, "quiz_published", {"revision": quiz["revision"], "taskId": quiz["taskId"]})
         else:
-            fields = _fields(body, store.today())
+            fields = _fields({**body, "completionMode":body.get("completionMode",quiz.get("completionMode","parent"))}, store.today())
             before = {k: copy.deepcopy(quiz.get(k, False if k == "sequential" else None)) for k in fields}
             quiz.update(fields)
             quiz.update(published=False, reviewedAt=None, revision=quiz["revision"] + 1)

@@ -13,6 +13,9 @@ def latest_attempts(store, quiz):
     latest = {}
     for attempt in _valid_attempts(store, quiz):
         latest[attempt['questionId']] = attempt
+    for question_id, attempt_id in quiz.get('reopenedAttempts', {}).items():
+        if latest.get(question_id, {}).get('id') == attempt_id:
+            latest.pop(question_id)
     if quiz.get('sequential'):
         approved_ids=[]
         for q in quiz['questions']:
@@ -86,7 +89,7 @@ def status(store, quiz):
                      'hintHistory':[{'at':h['at'],'text':h.get('text',''),'source':h.get('source','hint')} for h in hints]})
     all_approved=quiz['published'] and all(r['status']=='approved' for r in rows if r['required'])
     task=store.task(quiz['taskId']) if quiz.get('taskId') else {}
-    return {'questions':rows,'allApproved':all_approved,'reportedAt':task.get('reportedAt') if task.get('reportedBy')=='river' else None,'parentReturned':copy.deepcopy(task.get('parentReturned')),
+    return {'questions':rows,'allApproved':all_approved,'tutorCompletedAt':task.get('completedAt') if (task.get('completionBasis') or {}).get('type')=='tutor_approval' and all_approved else None,'reportedAt':task.get('reportedAt') if task.get('reportedBy')=='river' else None,'parentReturned':copy.deepcopy(task.get('parentReturned')),
             'parentConfirmed':copy.deepcopy(quiz.get('parentConfirmed')),
             'totalAttempts':sum(r['attempts'] for r in rows),
             'totalHints':sum(r['hints'] for r in rows),'totalTips':sum(r['tips'] for r in rows),
@@ -105,7 +108,7 @@ def progress(store,quiz):
     if ordinary>0:reasons.append(f'{ordinary} question(s) still need assistant approval.')
     if scheduled:reasons.append(f'{scheduled} question(s) will return on a later day because tutor help was used.')
     if due:reasons.append(f'{due} later review question(s) are ready now.')
-    if not quiz.get('parentConfirmed'):reasons.append('Final parent confirmation is still needed.')
+    if quiz.get('completionMode')!='tutor' and not quiz.get('parentConfirmed'):reasons.append('Final parent confirmation is still needed.')
     return {'requiredDone':approved,'requiredTotal':len(required),
             'pendingReviews':sum(r['status']=='pending' for r in required),
             'criteriaMet':not reasons,'allApproved':stats['allApproved'],'reasons':reasons}, copy.deepcopy(quiz['concepts'])
@@ -115,7 +118,24 @@ def invalidate(store,quiz):
     quiz['parentConfirmed']=None
     if quiz.get('taskId'):
         task=store.task(quiz['taskId'])
-        task.update(parentConfirmed=None,completedAt=None,understanding=None,reportedAt=None,reportedBy=None)
+        task.update(parentConfirmed=None,completedAt=None,understanding=None,reportedAt=None,reportedBy=None,completionBasis=None)
+
+
+def sync_tutor_completion(store,quiz):
+    if quiz.get('completionMode')!='tutor' or not quiz.get('taskId'):
+        return
+    task=store.task(quiz['taskId'])
+    stats=status(store,quiz)
+    if not stats['allApproved']:
+        invalidate(store,quiz)
+        return
+    if (task.get('completionBasis') or {}).get('type')=='tutor_approval' and task.get('completedAt'):
+        return
+    approved=latest_attempts(store,quiz)
+    stamp=store.stamp()
+    basis={'type':'tutor_approval','at':stamp,'attemptIds':[approved[q['id']]['id'] for q in quiz['questions'] if q['required']]}
+    task.update(completedAt=stamp,completionBasis=basis,reportedAt=max(approved[q['id']]['at'] for q in quiz['questions'] if q['required']),reportedBy='tutor',reportedPlanDate=task['planDate'],reviewHold='',parentReturned=None,parentConfirmed=None)
+    store.history(task,'assistant','tutor_completed',basis)
 
 
 def hint(store,quiz,question,source='hint',provided=''):
@@ -188,7 +208,8 @@ def review(store,quiz,attempt,body,actor,action):
     if writing is not None:attempt['writingReview']=writing
     if mechanics is not None:attempt['writingMechanics']=mechanics
     _history(store,attempt,actor,'mastery_reviewed',{'previous':before,'evidence':evidence,'feedback':feedback,'hint':retry_hint,'help':help_note,'writingReview':writing,'writingMechanics':mechanics})
-    invalidate(store,quiz)
+    if quiz.get('completionMode')=='tutor':sync_tutor_completion(store,quiz)
+    else:invalidate(store,quiz)
     from writing_coach import advance
     advance(store)
     return {'ok':True,'attempt':copy.deepcopy(attempt),'mastery':status(store,quiz)}
@@ -206,7 +227,7 @@ def duplicate_answer(store, quiz):
 
 
 def mutate(store,path,body,actor):
-    match=re.fullmatch(r'/api/(parent/)?practice/mastery/([^/]+)/(answer|hint|tutor|confirm)',path)
+    match=re.fullmatch(r'/api/(parent/)?practice/mastery/([^/]+)/(answer|hint|tutor|confirm|reopen)',path)
     if not match:return None
     from practice import PracticeError, _quiz, _question, _text, _bool, _history, init_practice, _require_time
     parent,ident,action=match.groups()
@@ -219,6 +240,15 @@ def mutate(store,path,body,actor):
     question=_question(quiz,body.get('questionId'))
     previous=preceding_steps(store,quiz,question) if quiz.get('sequential') else []
     if previous is None:raise PracticeError('Pass the current step before opening the next one.',409)
+    if action=='reopen':
+        if quiz.get('completionMode')!='tutor':raise PracticeError('This exercise does not use the tutor-only revision control.',409)
+        active=latest_attempts(store,quiz).get(question['id'])
+        if not active or active['grade']!='correct' or active.get('reviewedBy')!='assistant':
+            raise PracticeError('Only an approved response can be reopened with this control.',409)
+        quiz.setdefault('reopenedAttempts',{})[question['id']]=active['id']
+        _history(store,quiz,actor,'tutor_response_reopened',{'questionId':question['id'],'priorAttemptId':active['id']})
+        sync_tutor_completion(store,quiz)
+        return {'ok':True,'mastery':status(store,quiz)}
     if action=='tutor':
         from tutoring import ask
         return ask(store,quiz,question,body.get('message',''))
@@ -237,7 +267,7 @@ def mutate(store,path,body,actor):
         if future:
             raise PracticeError('This question will return on a later day because tutor help was used.',409)
         raise PracticeError('This question is approved. Only a question needing another try can reopen.',409)
-    _require_time(store,start=True)
+    if quiz.get('completionMode')!='tutor':_require_time(store,start=True)
     if action=='hint':
         return {'ok':True,'hint':hint(store,quiz,question),'mastery':status(store,quiz)}
     answer=_text(body.get('answer',''),'answer',True)
@@ -252,13 +282,14 @@ def mutate(store,path,body,actor):
     attempt={'id':secrets.token_hex(8),'quizId':ident,'questionId':question['id'],'conceptId':question['conceptId'],
              'questionVersion':question['questionVersion'],'sessionId':'mastery-'+store.today(),'at':store.stamp(),'answer':answer,
              'mastery':True,'supported':bool(used or hints),'usedHelpReported':used,'independent':False,
-             'grade':'pending','feedback':'Saved. Ask your Canvas-planning Codex task to review your answers.',
+             'grade':'pending','feedback':'Saved. Waiting for tutor review.' if quiz.get('completionMode')=='tutor' else 'Saved. Ask your Canvas-planning Codex task to review your answers.',
              'reviewedAt':None,'reviewedBy':None,'helpNote':'','history':[],
              'reviewContext':{'prompt':question['prompt'],'type':'rubric','rubric':question['rubric'],'acceptedAnswers':[]}}
     if quiz.get('sequential'):attempt['sequenceContext']=[x['attemptId'] for x in previous]
     if revisit:attempt['revisitId']=revisit['id']
     init_practice(store)['attempts'].append(attempt)
-    invalidate(store,quiz)
+    if quiz.get('completionMode')=='tutor':sync_tutor_completion(store,quiz)
+    else:invalidate(store,quiz)
     _history(store,attempt,'river','response_saved',{'supported':attempt['supported']})
     from ai_review import enqueue
     enqueue(store,quiz,attempt)
@@ -267,6 +298,7 @@ def mutate(store,path,body,actor):
 
 def confirm_parent(store,quiz):
     from practice import PracticeError,_history
+    if quiz.get('completionMode')=='tutor':raise PracticeError('Tutor approval completes this exercise; no parent confirmation is needed.',409)
     stats=status(store,quiz)
     if not stats['allApproved']:raise PracticeError('Every required answer must be assistant-approved before parent confirmation.',409)
     task=store.task(quiz['taskId'])
