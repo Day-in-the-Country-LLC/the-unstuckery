@@ -99,6 +99,16 @@ def within_budget(store, day, minutes, exclude=None):
 def mutate(store, path, body, actor):
     if actor != 'manager' or not store.manager_token or not allowed_request('POST', path):
         raise PracticeError('This action needs enabled assistant manager access.',403)
+    return _mutate(store, path, body, store.manager_key_id, 'manager', 'managerRequests')
+
+
+def mutate_delegated(store, path, body, credential_id):
+    if not re.fullmatch(PREFIX + r'/tasks(?:/[a-zA-Z0-9_-]+)?', path):
+        raise PracticeError('This connection only accepts school assignment updates.', 403)
+    return _mutate(store, path, body, credential_id, 'delegated-schoolwork', 'delegatedSchoolworkRequests')
+
+
+def _mutate(store, path, body, credential_id, audit_actor, request_store):
     if not isinstance(body,dict):
         raise PracticeError('Use an update object.')
     request_id = body.get('requestId')
@@ -107,7 +117,7 @@ def mutate(store, path, body, actor):
     from server import required
     reason = required(body,'reason',2000)
     digest = revision({'path':path,'body':body})
-    requests = store.state.setdefault('managerRequests',{})
+    requests = store.state.setdefault(request_store,{})
     prior = requests.get(request_id)
     if prior:
         if prior['digest'] != digest:
@@ -117,8 +127,8 @@ def mutate(store, path, body, actor):
     result = _apply(store,path,fields,reason,request_id)
     result = dict(result, requestId=request_id, reused=False)
     requests[request_id] = {'digest':digest,'result':copy.deepcopy(result)}
-    store.state.setdefault('managerAudit',[]).append({'at':store.stamp(),'actor':'manager',
-        'credentialId':store.manager_key_id,'requestId':request_id,'action':path,'reason':reason,
+    store.state.setdefault('managerAudit',[]).append({'at':store.stamp(),'actor':audit_actor,
+        'credentialId':credential_id,'requestId':request_id,'action':path,'reason':reason,
         'result':{k:result[k] for k in ('taskId','quizId','attemptId','removedMinutes','removedQuestionIds') if k in result}})
     return result
 
