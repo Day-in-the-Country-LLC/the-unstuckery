@@ -45,3 +45,25 @@ test('quiz cards separate today, earlier unfinished and published future work',(
   for(const heading of ['Extra practice · complete in this app','Earlier extra practice','Extra practice to work ahead on'])assert.ok(html.includes(heading));
   assert.doesNotMatch(html,/<strong>done|<strong>draft/);
 });
+
+test('Work ahead is absent while unfinished work is required',()=>{
+  const state={schoolwork:{workAheadLocked:true, earlier:[], upcoming:[{id:'future',planDate:'2026-09-14'}]}};
+  const scope={state,esc:String,dateText:String,taskRow:t=>t.id};vm.createContext(scope);
+  vm.runInContext(app.slice(app.indexOf('function otherSchoolwork('),app.indexOf('function currentTaskCard(')),scope);
+  assert.doesNotMatch(scope.otherSchoolwork(),/Work ahead|future/);
+  state.schoolwork.workAheadLocked=false;
+  assert.match(scope.otherSchoolwork(),/Work ahead/);
+});
+test('the bold top action points to the next required exercise',()=>{
+  const first={id:'first',title:'First exercise',practiceQuizId:'one'};
+  const second={id:'second',title:'Second exercise',practiceQuizId:'two'};
+  const state={schoolwork:{nextRequiredTaskId:'first'},tasks:[first,second]};
+  const scope={state,esc:String,currentTask:id=>state.tasks.find(x=>x.id===id)};
+  vm.createContext(scope);
+  vm.runInContext(app.slice(app.indexOf('function chooseCurrent('),app.indexOf('function nextAction(')),scope);
+  assert.match(scope.nextTaskBanner(),/Do this next.*<strong>First exercise<\/strong>.*data-practice-open="one"/);
+  state.schoolwork.nextRequiredTaskId='second';
+  assert.match(scope.nextTaskBanner(),/<strong>Second exercise<\/strong>.*data-practice-open="two"/);
+  state.schoolwork.nextRequiredTaskId=null;
+  assert.equal(scope.nextTaskBanner(),'');
+});

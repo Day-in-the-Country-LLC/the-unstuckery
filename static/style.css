@@ -48,3 +48,6 @@
 .login-card h1 { font-size: clamp(2.4rem, 6vw, 3.8rem); line-height: 1.12; }
 #google-signin { margin: 28px 0 12px; min-height: 44px; }
 #family-access { margin-top: 24px; }
+
+.next-schoolwork { margin: 0 0 1rem; border-inline-start: 5px solid var(--accent, #27786b); }
+.next-schoolwork h2 { margin: .25rem 0 .75rem; }

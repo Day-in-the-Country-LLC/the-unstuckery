@@ -352,9 +352,13 @@ def practice_state(store, actor="river"):
         raise PracticeError("That practice access is not available.", 403)
     data = init_practice(store)
     quizzes = []
+    work_ahead_locked = actor == "river" and bool(store.outstanding_schoolwork())
     for quiz in data["quizzes"]:
-        if actor == "river" and not quiz["published"] and (quiz["planDate"] > store.today() or not quiz.get("taskId")):
-            continue
+        if actor == "river":
+            if quiz["planDate"] > store.today() and work_ahead_locked:
+                continue
+            if not quiz["published"] and (quiz["planDate"] > store.today() or not quiz.get("taskId")):
+                continue
         progress, concepts = _progress(store, quiz)
         if actor == "river":
             view = {k: copy.deepcopy(quiz[k]) for k in ("id", "taskId", "title", "subject", "published", "reviewedAt", "planDate")}
@@ -371,7 +375,7 @@ def practice_state(store, actor="river"):
         view.update(progress=progress, concepts=concepts)
         quizzes.append(view)
     allowed_ids = {q["id"] for q in quizzes}
-    active = next((s for s in reversed(data["sessions"]) if not s["endedAt"]), None)
+    active = next((s for s in reversed(data["sessions"]) if not s["endedAt"] and s["quizId"] in allowed_ids), None)
     from writing_coach import view as writing_view
     from tutoring import public_chats
     return {"today": store.today(), "settings": copy.deepcopy(data["settings"]), "quizzes": quizzes,
@@ -594,6 +598,7 @@ def practice_mutate(store, path, body, actor):
 
     if path == "/api/practice/sessions/start":
         quiz = _quiz(store, body.get("quizId"))
+        store.require_work_ahead(quiz["planDate"], PracticeError)
         if not quiz["published"]:
             raise PracticeError("This quiz needs parent publication before starting.", 409)
         from mastery import is_mastery
@@ -616,6 +621,8 @@ def practice_mutate(store, path, body, actor):
     if match:
         action = match[2]
         session, quiz = _ensure_session(store, match[1], work=action in ("hint", "answer", "next"))
+        if action not in ("pause", "end"):
+            store.require_work_ahead(quiz["planDate"], PracticeError)
         if action in ("pause", "end"):
             _stop_session(store, session, end=action == "end")
         elif action == "resume":

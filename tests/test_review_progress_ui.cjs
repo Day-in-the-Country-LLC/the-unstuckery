@@ -1,0 +1,20 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
+const source=fs.readFileSync(path.join(__dirname,'../static/practice.js'),'utf8');
+test('review progress describes saving, waiting and reviewing without invented percentages',()=>{
+  const scope={aiReview:{enabled:true,ready:true}};
+  vm.createContext(scope);
+  vm.runInContext(source.slice(source.indexOf('  function reviewProgress('),source.indexOf('  function renderMastery(')),scope);
+  const row={status:'pending'};
+  assert.match(scope.reviewProgress(row,{status:'queued'}),/Waiting for the tutor/);
+  const reviewing=scope.reviewProgress(row,{status:'running'});
+  assert.match(reviewing,/Reviewing your answer/);
+  assert.match(reviewing,/Your answer is saved/);
+  assert.match(reviewing,/<progress aria-label="Tutor review in progress"><\/progress>/);
+  assert.doesNotMatch(reviewing,/<progress[^>]*value=/);
+  assert.match(scope.reviewProgress(row,{status:'failed'}),/Review paused/);
+  assert.equal(scope.reviewProgress({status:'approved'},{status:'completed'}),'');
+});

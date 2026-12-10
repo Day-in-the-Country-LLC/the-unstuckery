@@ -42,6 +42,25 @@ class AIReviewTests(unittest.TestCase):
         worker=self.worker();worker.step()
         self.assertEqual(jobs(self.store),{});self.assertFalse(self.fake.calls)
         self.assertEqual(a['grade'],'pending')
+    def test_source_only_edit_retries_same_saved_answer_in_a_fresh_session(self):
+        worker=self.worker();a=self.answer(1);worker.step()
+        action=self.fake.session['required_actions'][0]
+        action.update(name='unable_to_review', arguments={'reason':'Need a source fact.'})
+        worker.step()
+        j=jobs(self.store)[a['id']]
+        self.assertEqual(j['status'],'failed')
+        old_answer=a['answer'];old_fingerprint=j['fingerprint']
+        self.quiz['sourceMaterial']='Synthetic source fact was added.'
+        retry(self.store,self.id,{'attemptId':a['id']},'river')
+        self.assertEqual(j['status'],'queued')
+        self.assertNotIn('fingerprint',j)
+        self.assertEqual(j['contextRefreshes'][-1]['previousFingerprint'],old_fingerprint)
+        worker.step()
+        self.assertEqual(j['status'],'running')
+        self.assertNotEqual(j['fingerprint'],old_fingerprint)
+        self.assertEqual(a['answer'],old_answer)
+        self.assertEqual(a['grade'],'pending')
+
     def test_missing_key_preserves_answer_and_waits(self):
         worker=self.worker('');a=self.answer(1)
         with patch.dict(os.environ,{},clear=True):worker.step()
