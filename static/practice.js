@@ -64,7 +64,14 @@
           if(target)target.innerHTML='';
         }
         const routed=location.hash.match(/^#practice\/([a-zA-Z0-9_-]+)$/)?.[1];
-        if(routed&&!pageQuiz){modalQuiz=routed;const q=practice.quizzes.find(item=>item.id===routed);if(q?.reviewMode==='mastery')renderMastery(q,false);}
+        if(routed&&!pageQuiz){
+          const q=practice.quizzes.find(item=>item.id===routed);
+          if(q?.reviewMode==='mastery'){modalQuiz=routed;renderMastery(q,false);}
+          else if(!q&&getApp().getState().schoolwork?.workAheadLocked){
+            history.replaceState(null,'','#today');
+            host.innerHTML='<p class="notice" role="status">Finish your current schoolwork before starting future work.</p>';
+          }
+        }
       }
     }catch(e){host.innerHTML=`<p class="muted">${esc(e.message)}</p>`;}finally{loading=false;}
   }

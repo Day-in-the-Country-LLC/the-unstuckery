@@ -251,6 +251,22 @@ class RiverStore:
             raise AppError('Your work clock is paused. Choose Resume work when you are ready, then submit your answer. Your draft is kept.',409)
         return start(self, 'work')
 
+    def outstanding_schoolwork(self, day=None):
+        day = day or self.today()
+        published = {q['id'] for q in self.state.get('practice', {}).get('quizzes', []) if q['published']}
+        revisits = self.state.get('practice', {}).get('revisits', [])
+        due_review_ids = {item['quizId'] for item in revisits
+                          if not item.get('completedAt') and item['dueDate'] <= day}
+        return [t for t in self.state['tasks']
+                if t['kind'] == 'school' and not t.get('archivedAt')
+                and not t.get('completedAt') and not t.get('optional')
+                and (t['planDate'] == day or t.get('practiceQuizId') in due_review_ids)
+                and (not t.get('practiceQuizId') or t['practiceQuizId'] in published)]
+
+    def require_work_ahead(self, plan_date, error_type=AppError):
+        if plan_date > self.today() and self.outstanding_schoolwork():
+            raise error_type('Finish your current schoolwork before starting future work.', 409)
+
     def view(self, day=None):
         day = valid_date(day or self.today())
         d = self.day(day)
@@ -263,11 +279,14 @@ class RiverStore:
         todos = sorted((t for t in self.state.get('todos',[]) if t['planDate']<=day and (t['planDate']==day or not t['completedAt'] or datetime.fromisoformat(t['completedAt']).astimezone(LOCAL_TZ).date().isoformat()==day)),key=lambda t:(t['planDate'],t['order']))
         tasks = [self.view_task(t) for t in chores+school+todos]
         from rewards import reward_state
+        blockers = self.outstanding_schoolwork(self.today())
+        due = sorted(self.outstanding_schoolwork(day), key=lambda t:(t['order'],t['planDate'],t['id']))
         return {'timezone':str(LOCAL_TZ),'routineCatalog':catalog(self),'rewards':reward_state(self,day),'date':day,'today':self.today(),'afterSchool':d['afterSchool'],'schoolMinutes':90,'tasks':tasks,
             'schoolwork':{'today':[t for t in tasks if t['kind']=='school' and (t['planDate']==day or t.get('practiceReviewDate')==day)],
                           'earlier':[t for t in tasks if t['kind']=='school' and t['planDate']<day and not t['completedAt']
                                      and not (t.get('practiceReviewDate') and t['practiceReviewDate']>=day)],
-                          'upcoming':[self.view_task(t) for t in upcoming]},
+                          'upcoming':[self.view_task(t) for t in upcoming],
+                          'workAheadLocked':bool(blockers), 'nextRequiredTaskId':due[0]['id'] if due else None},
             'braces':self.braces_view(d['braces']),'schoolClock':self.school_clock_view(d['schoolClock']),
             'summary':{'completed':[t['title'] for t in tasks if t['completedAt']] + (['One hour in braces'] if d['braces']['parentConfirmed'] else []),
                 'unfinished':[{'id':t['id'],'title':t['title'],'reasons':t['needsReview'] or ['Ready for Student to mark complete.']} for t in tasks if not t['completedAt'] and t.get('owner')!='mom' and t.get('routineScheduled') is not False] + ([] if d['braces']['parentConfirmed'] else [{'id':day+'-braces','title':'One hour in braces','reasons':['Parent review of wearing is still needed.']}]),
@@ -488,6 +507,8 @@ class RiverStore:
         if match:
             scope, ident, action = match.groups()
             t = self.current_task(ident) if actor in ('river','assistant') else self.task(ident)
+            if actor == 'river' and t['kind']=='school':
+                self.require_work_ahead(t['planDate'])
             if action=='confirm' and t['kind']!='school' and t['planDate']>self.today():
                 raise AppError('Future work cannot be confirmed in advance.',409)
             if scope=='parent/' and action is None:

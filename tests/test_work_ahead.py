@@ -41,6 +41,7 @@ class WorkAheadTests(unittest.TestCase):
         self.assertEqual(view['schoolClock']['date'],self.store.today())
 
     def test_work_ahead_report_and_parent_confirmation_keep_plan_and_earn_credit_on_assigned_day(self):
+        self.task['completedAt']=self.store.stamp()  # Current work must now be complete before early work.
         planned=self.future();task=self.school(planned)
         with self.assertRaises(AppError):self.call('/api/parent/tasks/'+task['id']+'/confirm',{},'parent')
         self.call('/api/tasks/'+task['id']+'/report')
@@ -73,6 +74,7 @@ class WorkAheadTests(unittest.TestCase):
         self.assertFalse(reported_in_time(self.store,task,self.future()))
 
     def test_future_quiz_is_visible_and_ai_reviews_saved_answer_with_todays_timer(self):
+        self.task['completedAt']=self.store.stamp()  # Current work must now be complete before early work.
         q=self.future_quiz()
         self.assertIn(q['id'],{q['id'] for q in practice_state(self.store)['quizzes']})
         self.store.ai_review_enabled=True
@@ -97,12 +99,14 @@ class WorkAheadTests(unittest.TestCase):
         with self.assertRaises(AppError):self.call('/api/tasks/'+published['taskId']+'/report')
 
     def test_future_practice_session_uses_current_day_and_time_limit(self):
+        self.task['completedAt']=self.store.stamp()  # Current work must now be complete before early work.
         q=self.future_quiz(mode='practice')
         result=self.call('/api/practice/sessions/start',{'quizId':q['id']})
         self.assertEqual(result['session']['date'],self.store.today())
         self.assertEqual(q['planDate'],self.future())
 
     def test_future_mastery_completion_keeps_parent_gate_and_original_plan(self):
+        self.task['completedAt']=self.store.stamp()  # Current work must now be complete before early work.
         q=self.future_quiz();task=self.store.task(q['taskId'])
         for question in q['questions']:
             self.call('/api/practice/mastery/'+q['id']+'/answer',{'questionId':question['id'],'answer':'Synthetic response.'})
@@ -117,6 +121,7 @@ class WorkAheadTests(unittest.TestCase):
         self.assertTrue(school_done(self.store,task,self.future()))
 
     def test_work_ahead_cannot_bypass_todays_schoolwork_limit(self):
+        self.task['completedAt']=self.store.stamp()  # Current work must now be complete before early work.
         q=self.future_quiz()
         self.store.day(self.store.today())['schoolClock'].update(elapsedSeconds=5400,running=False)
         with self.assertRaises(PracticeError):self.call('/api/practice/mastery/'+q['id']+'/answer',{'questionId':'q1','answer':'Synthetic.'})

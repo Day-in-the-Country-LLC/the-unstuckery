@@ -216,6 +216,7 @@ def mutate(store,path,body,actor):
     if not is_mastery(quiz):raise PracticeError('Use this quiz’s normal practice controls.')
     if not quiz['published']:raise PracticeError('This quiz needs parent publication before starting.',409)
     if action=='confirm':return confirm_parent(store,quiz)
+    store.require_work_ahead(quiz['planDate'], PracticeError)
     question=_question(quiz,body.get('questionId'))
     previous=preceding_steps(store,quiz,question) if quiz.get('sequential') else []
     if previous is None:raise PracticeError('Pass the current step before opening the next one.',409)

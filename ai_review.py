@@ -257,7 +257,10 @@ def retry(store, quiz_id, body, actor):
         raise PracticeError('A disputed decision needs an explicit assistant manager recovery.',403)
     job = jobs(store).get(body.get('attemptId'))
     if not job or job['quizId'] != quiz_id: raise PracticeError('That review was not found.', 404)
-    try: context(store, job)
+    if actor == 'river':
+        from practice import _quiz
+        store.require_work_ahead(_quiz(store, quiz_id)['planDate'], PracticeError)
+    try: _, _, _, current_fingerprint = context(store, job)
     except AgentError as error: raise PracticeError(str(error),409) from None
     if job['status'] in ACTIVE: return {'ok': True}
     if job['status'] != 'failed' or (actor != 'manager' and job['tries'] >= 3):
@@ -277,6 +280,13 @@ def retry(store, quiz_id, body, actor):
         job.pop('decisionReview')
         job.update(decisionCycle=job.get('decisionCycle',0)+1,decisionRechecks=0,
                    decisionConcern=job['reviewIssue'])
+    if job.get('fingerprint') and job['fingerprint'] != current_fingerprint and job.get('sessionEnded'):
+        # A source-only edit can change the context without invalidating the answer's
+        # question version. Start a fresh review, never poll the obsolete session.
+        # context() above separately rejects different answers and question versions.
+        job.setdefault('contextRefreshes', []).append({'at': store.stamp(), 'previousFingerprint': job['fingerprint']})
+        job.pop('fingerprint', None)
+        job.pop('decisionReview', None)
     if job.get('sessionEnded') and job.get('sessionId'):
         job.setdefault('retiredSessions', []).append(job['sessionId'])
         job.update(sessionId=None, sessionEnded=False)
