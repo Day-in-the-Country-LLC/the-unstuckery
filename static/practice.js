@@ -191,6 +191,20 @@
     try{(window.RiverMemory || localStorage).setItem(draftKey(form),answer);}catch{}
     form.elements.answer.focus();
   }
+  function reviewProgress(row, job) {
+    if (row.status !== 'pending') return '';
+    if (aiReview.enabled && aiReview.ready && ['queued','creating','decided','running'].includes(job?.status)) {
+      const waiting = job.status === 'queued';
+      return `<div class="review-progress notice" role="status" aria-live="polite">
+        <strong>${waiting ? 'Waiting for the tutor…' : 'Reviewing your answer…'}</strong>
+        <progress aria-label="Tutor review in progress"></progress>
+        <p>Your answer is saved. You don’t need to submit it again. Feedback will appear here when it’s ready.</p>
+        <p data-review-connection hidden></p>
+      </div>`;
+    }
+    if (job?.status === 'failed') return '<p class="notice" role="status"><strong>Review paused.</strong> Your answer is saved. Follow the review message above instead of starting over.</p>';
+    return '';
+  }
   function renderMastery(q,navigate=false,preserveScroll=false){
     if(!q.published){open(head(q.title)+'<p>Your parent is reviewing this quiz.</p>');return;}
     const required=q.mastery.questions.length,approved=q.mastery.questions.filter(row=>row.status==='approved').length;
@@ -207,7 +221,7 @@
       const responses=row.responses.length?`<details class="response-history" ${!q.sequential&&row.status==='retry'?'open':''}><summary>Earlier responses (${row.responses.length})</summary>${row.responses.map(a=>`<div class="soft-panel"><p><strong>Your response:</strong> ${esc(a.answer)}</p><p style="white-space:pre-wrap">${esc(a.feedback)}</p>${a.hint?`<p><strong>Feedback hint:</strong> ${esc(a.hint)}</p>`:''}<p class="small muted">${esc(stamp(a.at))}</p></div>`).join('')}</details>`:'';
       const answer=editable?`<form class="mastery-answer" data-quiz="${esc(q.id)}"><input type="hidden" name="sessionId" value="${esc(q.id)}"><input type="hidden" name="questionId" value="${esc(row.questionId)}"><label>Your answer<textarea name="answer" rows="4" required placeholder="Write your answer in your own words. Show your work when the question asks.">${q.sequential?esc(prior?.answer||''):row.effort&&prior?esc(prior.answer):''}</textarea></label><p class="notice" data-answer-feedback role="status" hidden></p><div class="button-row"><button class="button primary" type="submit">${row.effort?'Review':prior?'Submit another try':aiReview.enabled?'Submit for AI review':'Submit answer'}</button>${act('mastery-hint','Give me a hint',row.questionId,'outline')}</div><p class="saved-hint" id="mastery-hint-${esc(row.questionId)}" aria-live="polite">${esc(row.effort?.stopForTonight?'':row.hintHistory.at(-1)?.text||'')}</p></form>`:'';
       const previous=q.sequential&&!prior&&row.previousAnswer?`<details class="response-history"><summary>Your passed response from step ${index}</summary><p style="white-space:pre-wrap">${esc(row.previousAnswer)}</p>${editable?act('use-previous-response','Use this as a starting point',row.questionId,'outline'):''}</details>`:'';
-      return `<article class="practice-question-card" aria-labelledby="question-${esc(row.questionId)}"><div class="question-heading"><span>${q.sequential?'Step':'Question'} ${index+1}${q.sequential?` of ${required}`:''}</span><strong class="question-status ${row.status}">${esc(status)}</strong></div><h3 id="question-${esc(row.questionId)}" class="question-prompt">${esc(stripQuestionPreamble(row.prompt))}</h3>${row.effort?`<div class="notice" aria-live="polite"><strong>${row.effort.count} of 3 genuine efforts tonight</strong><p>${esc(row.effort.message)}</p><p>90 minutes is the total homework limit, not a target for this paragraph.</p></div>`:''}${revisitNote}${row.writingRequirements?`<p class="small muted">Writing target: ${esc(row.writingRequirements.expectedSentenceRange)} sentences, with at least ${row.writingRequirements.minQualifiedSentences} complete and useful sentences.</p>`:''}${row.status==='pending'&&job?.status==='failed'&&job.tries<3?act('retry-ai-review','Retry AI review',prior.id,'outline small'):''}${q.sequential&&prior?.feedback?`<div class="notice" role="status">${esc(prior.feedback)}</div>`:''}${q.sequential?'':responses}${answer}${previous}${q.sequential?responses:''}${tutorPanel(q,row)}</article>`;
+      return `<article class="practice-question-card" aria-labelledby="question-${esc(row.questionId)}"><div class="question-heading"><span>${q.sequential?'Step':'Question'} ${index+1}${q.sequential?` of ${required}`:''}</span><strong class="question-status ${row.status}">${esc(status)}</strong></div><h3 id="question-${esc(row.questionId)}" class="question-prompt">${esc(stripQuestionPreamble(row.prompt))}</h3>${row.effort?`<div class="notice" aria-live="polite"><strong>${row.effort.count} of 3 genuine efforts tonight</strong><p>${esc(row.effort.message)}</p><p>90 minutes is the total homework limit, not a target for this paragraph.</p></div>`:''}${revisitNote}${row.writingRequirements?`<p class="small muted">Writing target: ${esc(row.writingRequirements.expectedSentenceRange)} sentences, with at least ${row.writingRequirements.minQualifiedSentences} complete and useful sentences.</p>`:''}${reviewProgress(row,job)}${row.status==='pending'&&job?.status==='failed'&&job.tries<3?act('retry-ai-review','Retry AI review',prior.id,'outline small'):''}${q.sequential&&prior?.feedback?`<div class="notice" role="status">${esc(prior.feedback)}</div>`:''}${q.sequential?'':responses}${answer}${previous}${q.sequential?responses:''}${tutorPanel(q,row)}</article>`;
     }).join('');
     const writing=!q.sequential&&q.writingPolicy?`<div class="instruction-note"><strong>Writing support: ${esc(q.writingPolicy.label)}</strong><p>${esc(q.writingPolicy.description)} ${q.writingPolicy.practiceHint?esc(q.writingPolicy.practiceHint):''}</p></div>`:'';
     const passed=q.sequential?q.mastery.questions.filter(row=>row.status==='approved').map(row=>`<details class="response-history"><summary>Pass · ${esc(row.prompt)}</summary><p>${esc(row.responses.at(-1)?.answer||'')}</p><p>${esc(row.responses.at(-1)?.feedback||'')}</p></details>`).join(''):'';
@@ -320,6 +334,8 @@
   page.addEventListener('submit',async event=>{
     const form=event.target;if(!form.matches('.mastery-answer,.tutor-chat-form'))return;
     event.preventDefault();if(form.dataset.submitting)return;form.dataset.submitting='true';const f=new FormData(form),submit=form.querySelector('[type=submit]');if(submit)submit.disabled=true;
+    const savingAnswer = form.classList.contains('mastery-answer'), buttonLabel = submit?.textContent;
+    if (savingAnswer && submit) submit.textContent = 'Saving your answer…';
     const scroll=window.scrollY;
     try{
       if(form.classList.contains('mastery-answer')){
@@ -328,7 +344,7 @@
         await api(`/api/practice/mastery/${form.dataset.quiz}/tutor`,'POST',{questionId:f.get('questionId'),message:f.get('message')});
       }
       await load(false);const q=practice.quizzes.find(item=>item.id===form.dataset.quiz);if(q)renderMastery(q,false,true);window.scrollTo(0,scroll);await changed();
-    }catch(e){getApp().toast(e.message,true);}finally{delete form.dataset.submitting;if(submit&&submit.isConnected)submit.disabled=false;}
+    }catch(e){getApp().toast(e.message,true);}finally{delete form.dataset.submitting;if(submit&&submit.isConnected){submit.disabled=false;if(savingAnswer)submit.textContent=buttonLabel;}}
   });
   modal.addEventListener('submit',async event=>{
     event.preventDefault();const form=event.target;if(form.dataset.submitting)return;form.dataset.submitting='true';const f=new FormData(form);const submit=form.querySelector('[type=submit]')||form.querySelector('button');if(submit)submit.disabled=true;
@@ -383,6 +399,8 @@
       if((!onPage&&!modal.open)||parentMode||(onPage?pageQuiz:modalQuiz)!==quizId||root.querySelector('form[data-submitting]'))return;
       const before=practice.quizzes.find(q=>q.id===quizId),after=data.quizzes.find(q=>q.id===quizId);
       if(!after?.mastery)return;
+      const connection = root.querySelector('[data-review-connection]');
+      if(connection)connection.hidden=true;
       const beforeChats=(practice.tutorChats||[]).filter(chat=>chat.quizId===quizId),afterChats=(data.tutorChats||[]).filter(chat=>chat.quizId===quizId);
       const hasChanged=JSON.stringify([before?.mastery,beforeChats,aiReview])!==JSON.stringify([after.mastery,afterChats,review]);
       practice=data;aiReview=review;
@@ -392,7 +410,13 @@
         else {const scroll=modal.scrollTop;renderMastery(after,false);modal.scrollTop=scroll;}
         restorePracticeInputs(root,inputs);
       }
-    }catch{}finally{reviewPollBusy=false;}
+    }catch{
+      const connection = root.querySelector('[data-review-connection]');
+      if(connection && (onPage?pageQuiz:modalQuiz)===quizId){
+        connection.textContent='Reconnecting to check for feedback. Your answer is still saved.';
+        connection.hidden=false;
+      }
+    }finally{reviewPollBusy=false;}
   }
   setInterval(pollReviews,2500);
   window.addEventListener('resize',resizeEditorFields);

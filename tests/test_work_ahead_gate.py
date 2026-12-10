@@ -41,5 +41,3 @@ class WorkAheadTests(unittest.TestCase):
     def test_old_undated_to_today_work_does_not_create_permanent_lock(self):
         self.store.task(self.current['id'])['planDate']='2026-10-01'
         self.assertFalse(self.store.view()['schoolwork']['workAheadLocked'])
-
-
