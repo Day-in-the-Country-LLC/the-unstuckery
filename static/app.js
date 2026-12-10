@@ -33,14 +33,17 @@ const currentTask = id => [...(state?.tasks || []), ...(state?.schoolwork?.workA
 async function api(path, method = 'GET', body) {
   const options = { method, headers: {'Content-Type':'application/json', 'X-Student-Request':'1'}, credentials:'same-origin', cache:'no-store' };
   if (body !== undefined) options.body = JSON.stringify(body);
+  const unavailable = method === 'GET'
+    ? 'The app didn’t get a reply. Try reconnecting in a moment.'
+    : 'The app couldn’t confirm whether your change was saved. Keep your work here and check its status before submitting again.';
   let response;
-  try { response = await fetch(path, options); } catch { throw new Error('The app is not connected right now. Keep this page open and try again.'); }
-  const result = await response.json();
-  if (!response.ok) {
-    if (response.status === 401 && (auth.cloud || ['/parent','/student'].includes(location.pathname))) { location.assign('/login'); throw new Error('Please sign in again.'); }
-    if (response.status === 401 && path.startsWith('/api/parent')) { auth.parent = false; lastRenderKey = ''; render(); }
-    throw new Error(result.error || 'That change could not be saved. Please try again.');
-  }
+  try { response = await fetch(path, options); } catch { throw new Error(unavailable); }
+  if (response.status === 401 && (auth.cloud || ['/parent','/student'].includes(location.pathname))) { location.assign('/login'); throw new Error('Please sign in again.'); }
+  if (response.status === 401 && path.startsWith('/api/parent')) { auth.parent = false; lastRenderKey = ''; render(); }
+  let result;
+  try { result = await response.json(); } catch { throw new Error(unavailable); }
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error(unavailable);
+  if (!response.ok) throw new Error(result.error || unavailable);
   return result;
 }
 
